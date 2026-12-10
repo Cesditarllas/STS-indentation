@@ -443,37 +443,39 @@ export default class StsIndentationPlugin extends Plugin {
 
   private updateReadingViews(): void {
     this.applySettingClasses();
-    this.updateReadingRendererSections();
+    const rendererBlocks = this.getReadingRendererBlocks();
 
     this.getDocuments().forEach(doc => doc
       .querySelectorAll<HTMLElement>(".markdown-preview-view .markdown-preview-sizer")
-      .forEach(container => this.updateReadingContainer(container)));
+      .forEach(container => {
+        this.updateReadingBlocks(
+          rendererBlocks.get(container) ?? this.getReadingBlocks(container),
+          container
+        );
+      }));
   }
 
-  private updateReadingRendererSections(): void {
+  private getReadingRendererBlocks(): Map<HTMLElement, HTMLElement[]> {
+    const rendererBlocks = new Map<HTMLElement, HTMLElement[]>();
     this.app.workspace.getLeavesOfType("markdown").forEach(leaf => {
       const renderer = (leaf.view as MarkdownViewLike).modes?.preview?.renderer;
       const sectionElements = renderer?.sections
         ?.map(section => section.el)
         .filter(isHtmlElement) ?? [];
+      const container = sectionElements.find(section => section.isConnected)
+        ?.closest<HTMLElement>(".markdown-preview-sizer");
 
-      if (sectionElements.length > 0) {
-        this.updateReadingBlocks(this.getReadingBlocksFromSections(sectionElements));
+      if (container) {
+        // Keep the renderer's document order, including headings outside the viewport.
+        rendererBlocks.set(container, this.getReadingBlocksFromSections(sectionElements));
       }
     });
+    return rendererBlocks;
   }
 
-  private updateReadingContainer(container: HTMLElement): void {
-    this.updateReadingBlocks(this.getReadingBlocks(container), container);
-  }
-
-  private updateReadingBlocks(
-    blocks: HTMLElement[],
-    container: HTMLElement | null = null
-  ): void {
+  private updateReadingBlocks(blocks: HTMLElement[], container: HTMLElement): void {
     const ancestors: HeadingAncestor[] = [];
-    const baseLeft = this.readingGuideBaseLeft(blocks, container);
-    blocks.forEach((element, index) => {
+    blocks.forEach(element => {
       const level = this.readingHeadingLevel(element);
 
       if (level !== null) {
@@ -490,17 +492,22 @@ export default class StsIndentationPlugin extends Plugin {
         this.setOutlineAttributes(element, ancestors);
       }
 
-      this.setReadingGuideOffset(element, baseLeft);
       element.toggleAttribute(SEPARATOR_ATTRIBUTE, this.isReadingSeparator(element));
-      this.bridgeReadingBlockGap(blocks, index);
-      if (container !== null) {
-        this.updateMobileFoldArrow(container, element, level);
-      }
+      this.updateMobileFoldArrow(container, element, level);
     });
 
-    if (container !== null) {
-      this.applyMobileCollapsedSections(blocks);
+    this.applyMobileCollapsedSections(blocks);
+
+    // Detached or collapsed blocks still contribute ancestry but have no usable geometry.
+    const visibleBlocks = blocks.filter(block => block.isConnected && block.getClientRects().length > 0);
+    const baseLeft = visibleBlocks[0]?.getBoundingClientRect().left;
+    if (baseLeft === undefined) {
+      return;
     }
+    visibleBlocks.forEach((element, index) => {
+      this.setReadingGuideOffset(element, baseLeft);
+      this.bridgeReadingBlockGap(visibleBlocks, index);
+    });
   }
 
   private bridgeReadingBlockGap(
@@ -542,28 +549,7 @@ export default class StsIndentationPlugin extends Plugin {
     return element.matches("hr, .el-hr") || element.querySelector(":scope > hr") !== null;
   }
 
-  private readingGuideBaseLeft(
-    blocks: HTMLElement[],
-    container: HTMLElement | null
-  ): number | null {
-    const firstConnectedBlock = blocks.find(block => block.isConnected);
-    // Use the content edge; themes may pad the preview sizer itself.
-    if (firstConnectedBlock !== undefined) {
-      return firstConnectedBlock.getBoundingClientRect().left;
-    }
-
-    return container?.getBoundingClientRect().left ?? null;
-  }
-
-  private setReadingGuideOffset(
-    element: HTMLElement,
-    baseLeft: number | null
-  ): void {
-    if (baseLeft === null || !element.isConnected) {
-      element.style.removeProperty(X_OFFSET_STYLE);
-      return;
-    }
-
+  private setReadingGuideOffset(element: HTMLElement, baseLeft: number): void {
     const offset = element.getBoundingClientRect().left - baseLeft;
     element.style.setProperty(X_OFFSET_STYLE, `${offset}px`);
   }
@@ -697,7 +683,9 @@ export default class StsIndentationPlugin extends Plugin {
   }
 
   private isReadingBlock(element: Element): element is HTMLElement {
-    return isHtmlElement(element) && !element.classList.contains("mod-header");
+    return isHtmlElement(element) &&
+      !element.classList.contains("mod-header") &&
+      !element.classList.contains("markdown-preview-pusher");
   }
 
   private readingHeadingLevel(element: HTMLElement): number | null {

@@ -12,7 +12,7 @@ function makeDocument(){
 function setup(){
   const main=makeDocument(),popout=makeDocument();
   const sandbox={module:{exports:{}},document:main,activeDocument:popout,window:{requestAnimationFrame:()=>1,cancelAnimationFrame(){}},
-    require:id=>id==='obsidian'?{Plugin:class {},PluginSettingTab:class {}}:id==='@codemirror/view'?{ViewPlugin:{fromClass:()=>({})}}:{}};
+    require:id=>id==='obsidian'?{Plugin:class {},PluginSettingTab:class {},Platform:{isMobile:false}}:id==='@codemirror/view'?{ViewPlugin:{fromClass:()=>({})}}:{}};
   vm.runInNewContext(fs.readFileSync(require.resolve('../main.js'),'utf8'),sandbox);
   const plugin=new sandbox.module.exports.default();
   plugin.app={workspace:{iterateAllLeaves:cb=>cb({view:{containerEl:{ownerDocument:popout}}})}};
@@ -48,4 +48,55 @@ test('reading guides bridge direct and wrapped horizontal rules in one segment',
     plugin.bridgeReadingBlockGap([previous,separator,next],2);
     assert.equal(next.style.values['--sts-outline-extend-before'],'40px');
   }
+});
+
+test('reading guides keep offscreen heading ancestry without measuring virtual spacers', () => {
+  const { plugin, main, sandbox } = setup();
+  const container = { children: [], querySelectorAll: () => [] };
+  const attribute = 'data-sts-outline-depth';
+  const extension = '--sts-outline-extend-before';
+  class Block {
+    constructor(tagName, className, rect) {
+      this.tagName = tagName;
+      this.rect = rect;
+      this.isConnected = rect !== null;
+      this.classList = { contains: name => name === className };
+      this.attributes = new Map();
+      this.styles = new Map();
+      this.style = {
+        setProperty: (name, value) => this.styles.set(name, value),
+        removeProperty: name => this.styles.delete(name)
+      };
+    }
+    matches(selector) { return selector.split(',').includes(this.tagName.toLowerCase()); }
+    closest(selector) {
+      return this.isConnected && selector === '.markdown-preview-sizer' ? container : null;
+    }
+    querySelector() { return null; }
+    querySelectorAll() { return []; }
+    getClientRects() { return this.isConnected ? [this.rect] : []; }
+    getBoundingClientRect() { return this.rect ?? { left: 0, top: 0, bottom: 0 }; }
+    setAttribute(name, value) { this.attributes.set(name, value); }
+    toggleAttribute() {}
+  }
+  sandbox.HTMLElement = Block;
+  main.querySelectorAll = () => [container];
+  sandbox.activeDocument = main;
+  plugin.app.workspace.iterateAllLeaves = () => {};
+  const root = new Block('H1', '', null);
+  const child = new Block('H2', '', null);
+  const spacer = new Block('DIV', 'markdown-preview-pusher', { left: 10, top: -3000, bottom: -3000 });
+  const first = new Block('P', '', { left: 10, top: 10, bottom: 30 });
+  const second = new Block('P', '', { left: 10, top: 45, bottom: 65 });
+  const renderer = { sections: [root, child, first, second].map(el => ({ el })) };
+  plugin.app.workspace.getLeavesOfType = () => [{ view: { modes: { preview: { renderer } } } }];
+  container.children = [spacer, first, second];
+
+  plugin.updateReadingViews();
+
+  assert.equal(first.attributes.get(attribute), '2');
+  assert.equal(second.attributes.get(attribute), '2');
+  assert.equal(first.styles.get(extension), undefined);
+  assert.equal(second.styles.get(extension), '15px');
+  assert.equal(spacer.attributes.has(attribute), false);
 });

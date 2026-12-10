@@ -360,26 +360,32 @@ var StsIndentationPlugin = class extends import_obsidian.Plugin {
   }
   updateReadingViews() {
     this.applySettingClasses();
-    this.updateReadingRendererSections();
-    this.getDocuments().forEach((doc) => doc.querySelectorAll(".markdown-preview-view .markdown-preview-sizer").forEach((container) => this.updateReadingContainer(container)));
+    const rendererBlocks = this.getReadingRendererBlocks();
+    this.getDocuments().forEach((doc) => doc.querySelectorAll(".markdown-preview-view .markdown-preview-sizer").forEach((container) => {
+      var _a;
+      this.updateReadingBlocks(
+        (_a = rendererBlocks.get(container)) != null ? _a : this.getReadingBlocks(container),
+        container
+      );
+    }));
   }
-  updateReadingRendererSections() {
+  getReadingRendererBlocks() {
+    const rendererBlocks = /* @__PURE__ */ new Map();
     this.app.workspace.getLeavesOfType("markdown").forEach((leaf) => {
-      var _a, _b, _c, _d;
+      var _a, _b, _c, _d, _e;
       const renderer = (_b = (_a = leaf.view.modes) == null ? void 0 : _a.preview) == null ? void 0 : _b.renderer;
       const sectionElements = (_d = (_c = renderer == null ? void 0 : renderer.sections) == null ? void 0 : _c.map((section) => section.el).filter(isHtmlElement)) != null ? _d : [];
-      if (sectionElements.length > 0) {
-        this.updateReadingBlocks(this.getReadingBlocksFromSections(sectionElements));
+      const container = (_e = sectionElements.find((section) => section.isConnected)) == null ? void 0 : _e.closest(".markdown-preview-sizer");
+      if (container) {
+        rendererBlocks.set(container, this.getReadingBlocksFromSections(sectionElements));
       }
     });
+    return rendererBlocks;
   }
-  updateReadingContainer(container) {
-    this.updateReadingBlocks(this.getReadingBlocks(container), container);
-  }
-  updateReadingBlocks(blocks, container = null) {
+  updateReadingBlocks(blocks, container) {
+    var _a;
     const ancestors = [];
-    const baseLeft = this.readingGuideBaseLeft(blocks, container);
-    blocks.forEach((element, index) => {
+    blocks.forEach((element) => {
       const level = this.readingHeadingLevel(element);
       if (level !== null) {
         while (ancestors.length > 0 && ancestors[ancestors.length - 1].level >= level) {
@@ -390,16 +396,19 @@ var StsIndentationPlugin = class extends import_obsidian.Plugin {
       } else {
         this.setOutlineAttributes(element, ancestors);
       }
-      this.setReadingGuideOffset(element, baseLeft);
       element.toggleAttribute(SEPARATOR_ATTRIBUTE, this.isReadingSeparator(element));
-      this.bridgeReadingBlockGap(blocks, index);
-      if (container !== null) {
-        this.updateMobileFoldArrow(container, element, level);
-      }
+      this.updateMobileFoldArrow(container, element, level);
     });
-    if (container !== null) {
-      this.applyMobileCollapsedSections(blocks);
+    this.applyMobileCollapsedSections(blocks);
+    const visibleBlocks = blocks.filter((block) => block.isConnected && block.getClientRects().length > 0);
+    const baseLeft = (_a = visibleBlocks[0]) == null ? void 0 : _a.getBoundingClientRect().left;
+    if (baseLeft === void 0) {
+      return;
     }
+    visibleBlocks.forEach((element, index) => {
+      this.setReadingGuideOffset(element, baseLeft);
+      this.bridgeReadingBlockGap(visibleBlocks, index);
+    });
   }
   bridgeReadingBlockGap(blocks, index) {
     const element = blocks[index];
@@ -428,19 +437,7 @@ var StsIndentationPlugin = class extends import_obsidian.Plugin {
   isReadingSeparator(element) {
     return element.matches("hr, .el-hr") || element.querySelector(":scope > hr") !== null;
   }
-  readingGuideBaseLeft(blocks, container) {
-    var _a;
-    const firstConnectedBlock = blocks.find((block) => block.isConnected);
-    if (firstConnectedBlock !== void 0) {
-      return firstConnectedBlock.getBoundingClientRect().left;
-    }
-    return (_a = container == null ? void 0 : container.getBoundingClientRect().left) != null ? _a : null;
-  }
   setReadingGuideOffset(element, baseLeft) {
-    if (baseLeft === null || !element.isConnected) {
-      element.style.removeProperty(X_OFFSET_STYLE);
-      return;
-    }
     const offset = element.getBoundingClientRect().left - baseLeft;
     element.style.setProperty(X_OFFSET_STYLE, `${offset}px`);
   }
@@ -539,7 +536,7 @@ var StsIndentationPlugin = class extends import_obsidian.Plugin {
     return blocks;
   }
   isReadingBlock(element) {
-    return isHtmlElement(element) && !element.classList.contains("mod-header");
+    return isHtmlElement(element) && !element.classList.contains("mod-header") && !element.classList.contains("markdown-preview-pusher");
   }
   readingHeadingLevel(element) {
     const heading = element.matches("h1,h2,h3,h4,h5,h6") ? element : element.querySelector(":scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6");
