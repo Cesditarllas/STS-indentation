@@ -52,19 +52,24 @@ body.sts-indentation-enabled
 
 body.sts-indentation-enabled
   .markdown-source-view.mod-cm6
-  :is(.cm-line, .cm-embed-block, .image-embed)[data-sts-outline-depth]::before,
+  :is(.cm-line, .cm-embed-block, .image-embed)[data-sts-outline-depth]:not([data-sts-outline-heading])::before,
 body.sts-indentation-enabled
-  .markdown-preview-view [data-sts-outline-depth]::before {
+  .markdown-preview-view [data-sts-outline-depth]:not([data-sts-outline-heading])::before,
+body.sts-indentation-enabled
+  :is(.markdown-source-view.mod-cm6, .markdown-preview-view)
+  [data-sts-outline-heading] > .sts-heading-guide {
   content: "";
   display: none;
   position: absolute;
   z-index: var(--sts-outline-guide-z-index, 5);
   inset-block-start: calc(-1 * var(--sts-outline-extend-before, 0px));
-  inset-block-end: calc(-1 * var(--sts-outline-extend-after, 0px));
+  inset-block-end: calc(
+    -1 * max(var(--sts-outline-extend-after, 0px), var(--sts-outline-end-border, 0px))
+  );
   width: calc(
     var(--sts-outline-depth, 0) * var(--sts-outline-indent, 16px)
   );
-  /* Themes can give heading pseudo-elements a fixed height or transform. */
+  /* Keep the guide box independent of theme decoration. */
   height: auto;
   min-height: 0;
   max-height: none;
@@ -95,14 +100,19 @@ body.sts-indentation-enabled
 
 body.sts-indentation-enabled
   .markdown-source-view.mod-cm6
-  :is(.cm-line, .cm-embed-block, .image-embed)[data-sts-outline-depth]::before {
+  :is(.cm-line, .cm-embed-block, .image-embed)[data-sts-outline-depth]:not([data-sts-outline-heading])::before,
+body.sts-indentation-enabled
+  .markdown-source-view.mod-cm6
+  [data-sts-outline-heading] > .sts-heading-guide {
   inset-inline-start: calc(
     -1 * (var(--sts-outline-depth, 0) + 1) * var(--sts-outline-indent, 16px)
   );
 }
 
 body.sts-indentation-enabled
-  .markdown-preview-view [data-sts-outline-depth]::before {
+  .markdown-preview-view [data-sts-outline-depth]:not([data-sts-outline-heading])::before,
+body.sts-indentation-enabled
+  .markdown-preview-view [data-sts-outline-heading] > .sts-heading-guide {
   inset-inline-start: calc(
     -1 * var(--sts-outline-indent, 16px) -
       var(--sts-outline-x-offset, 0px)
@@ -122,10 +132,13 @@ body.sts-indentation-guides-enabled
 
 body.sts-indentation-guides-enabled
   .markdown-source-view.mod-cm6
-  :is(.cm-line, .cm-embed-block, .image-embed)[data-sts-outline-depth]::before,
+  :is(.cm-line, .cm-embed-block, .image-embed)[data-sts-outline-depth]:not([data-sts-outline-heading])::before,
 body.sts-indentation-guides-enabled
   .markdown-preview-view
-  [data-sts-outline-depth]::before {
+  [data-sts-outline-depth]:not([data-sts-outline-heading])::before,
+body.sts-indentation-guides-enabled
+  :is(.markdown-source-view.mod-cm6, .markdown-preview-view)
+  [data-sts-outline-heading] > .sts-heading-guide {
   display: block;
 }
 
@@ -156,9 +169,9 @@ body.sts-indentation-colored-guides
 
 body.sts-indentation-enabled
   .markdown-source-view.mod-cm6
-  :is(.cm-line, .cm-embed-block, .image-embed)[data-sts-outline-depth] > *,
+  :is(.cm-line, .cm-embed-block, .image-embed)[data-sts-outline-depth] > :not(.sts-heading-guide),
 body.sts-indentation-enabled
-  .markdown-preview-view [data-sts-outline-depth] > * {
+  .markdown-preview-view [data-sts-outline-depth] > :not(.sts-heading-guide) {
   position: relative;
   z-index: 1;
 }
@@ -398,4 +411,18 @@ body.is-mobile.sts-indentation-enabled
   :is(p, li, blockquote, td, th, code) {
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+
+/* Keep the CodeMirror line and its Markdown content available to the editor. */
+body.sts-indentation-compact-lists
+  .markdown-source-view.mod-cm6
+  .cm-line[data-sts-outline-blank]:not(.cm-active, .HyperMD-codeblock, .HyperMD-frontmatter, .HyperMD-list-line):has(
+    + .HyperMD-list-line:not(.HyperMD-list-line-nobullet)
+  ) {
+  block-size: 0;
+  min-block-size: 0;
+  margin-block: 0;
+  padding-block: 0;
+  line-height: 0;
 }

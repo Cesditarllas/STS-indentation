@@ -4,7 +4,8 @@ import {
   DecorationSet,
   EditorView,
   ViewPlugin,
-  ViewUpdate
+  ViewUpdate,
+  WidgetType
 } from "@codemirror/view";
 import { App, Platform, Plugin, PluginSettingTab, Setting, setIcon } from "obsidian";
 
@@ -22,6 +23,12 @@ const ENABLED_CLASS = "sts-indentation-enabled";
 const GUIDE_CLASS = "sts-indentation-guides-enabled";
 const COLORED_GUIDE_CLASS = "sts-indentation-colored-guides";
 const FOLD_ARROW_CLASS = "sts-indentation-fold-arrows-enabled";
+const COMPACT_LIST_CLASS = "sts-indentation-compact-lists";
+const BLANK_ATTRIBUTE = "data-sts-outline-blank";
+const HEADING_GUIDE_CLASS = "sts-heading-guide";
+const HEADING_ATTRIBUTE = "data-sts-outline-heading";
+const BORDER_STYLE = "--sts-outline-end-border";
+const INDENT_STYLE = "--sts-outline-indent";
 const MAX_GUIDES = 6;
 
 interface StsIndentationSettings {
@@ -30,6 +37,8 @@ interface StsIndentationSettings {
   colorGuidesByHeading: boolean;
   showFoldArrows: boolean;
   guideLineWidth: number;
+  compactLists: boolean;
+  indentSpaces: number;
 }
 
 const DEFAULT_SETTINGS: StsIndentationSettings = {
@@ -37,7 +46,9 @@ const DEFAULT_SETTINGS: StsIndentationSettings = {
   showGuides: true,
   colorGuidesByHeading: true,
   showFoldArrows: true,
-  guideLineWidth: 1
+  guideLineWidth: 1,
+  compactLists: true,
+  indentSpaces: 0
 };
 
 function loadSettings(data: unknown): StsIndentationSettings {
@@ -63,8 +74,16 @@ function loadSettings(data: unknown): StsIndentationSettings {
       typeof saved.showFoldArrows === "boolean"
         ? saved.showFoldArrows
         : DEFAULT_SETTINGS.showFoldArrows,
+    compactLists:
+      typeof saved.compactLists === "boolean"
+        ? saved.compactLists
+        : DEFAULT_SETTINGS.compactLists,
+    indentSpaces:
+      typeof saved.indentSpaces === "number" && Number.isFinite(saved.indentSpaces)
+        ? Math.min(24, Math.max(0, Math.round(saved.indentSpaces)))
+        : DEFAULT_SETTINGS.indentSpaces,
     guideLineWidth:
-      typeof saved.guideLineWidth === "number"
+      typeof saved.guideLineWidth === "number" && Number.isFinite(saved.guideLineWidth)
         ? Math.min(2, Math.max(0.1, saved.guideLineWidth))
         : DEFAULT_SETTINGS.guideLineWidth
   };
@@ -127,11 +146,23 @@ function outlineAttributes(ancestors: HeadingAncestor[]): Record<string, string>
   return attributes;
 }
 
+class HeadingGuideWidget extends WidgetType {
+  toDOM(view: EditorView): HTMLElement {
+    const guide = view.dom.ownerDocument.createElement("span");
+    guide.className = HEADING_GUIDE_CLASS;
+    guide.setAttribute("aria-hidden", "true");
+    return guide;
+  }
+}
+
+const headingGuideWidget = Decoration.widget({ widget: new HeadingGuideWidget(), side: 1 });
+
 function buildEditorDecorations(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
   const ancestors: HeadingAncestor[] = [];
   let fenceMarker: "`" | "~" | null = null;
   let frontmatter = false;
+  const lineDecorations = new Map<string, Decoration>();
 
   for (let lineNumber = 1; lineNumber <= view.state.doc.lines; lineNumber += 1) {
     const line = view.state.doc.line(lineNumber);
@@ -162,18 +193,25 @@ function buildEditorDecorations(view: EditorView): DecorationSet {
         ancestors.pop();
       }
 
-      builder.add(
-        line.from,
-        line.from,
-        Decoration.line({ attributes: outlineAttributes(ancestors) })
-      );
+    }
+
+    const blank = level === null && !frontmatter && fenceMarker === null &&
+      lineNumber > 1 && trimmed === "";
+    const key = ancestors.map(ancestor => ancestor.level).join("") +
+      (level !== null ? "h" : blank ? "b" : "");
+    let decoration = lineDecorations.get(key);
+    if (!decoration) {
+      const attributes = outlineAttributes(ancestors);
+      if (level !== null) attributes[HEADING_ATTRIBUTE] = "";
+      if (blank) attributes[BLANK_ATTRIBUTE] = "";
+      decoration = Decoration.line({ attributes });
+      lineDecorations.set(key, decoration);
+    }
+    builder.add(line.from, line.from, decoration);
+
+    if (level !== null) {
+      if (ancestors.length > 0) builder.add(line.from, line.from, headingGuideWidget);
       ancestors.push({ level });
-    } else {
-      builder.add(
-        line.from,
-        line.from,
-        Decoration.line({ attributes: outlineAttributes(ancestors) })
-      );
     }
   }
 
@@ -189,7 +227,7 @@ const headingOutlineEditorExtension = ViewPlugin.fromClass(
     }
 
     update(update: ViewUpdate): void {
-      if (update.docChanged || update.viewportChanged) {
+      if (update.docChanged) {
         this.decorations = buildEditorDecorations(update.view);
       }
     }
@@ -213,7 +251,10 @@ export default class StsIndentationPlugin extends Plugin {
     this.app.workspace.iterateAllLeaves(leaf => {
       this.documents.add(leaf.view.containerEl.ownerDocument);
     });
-    return [...this.documents].filter(doc => !doc.defaultView?.closed);
+    for (const doc of this.documents) {
+      if (doc.defaultView?.closed) this.documents.delete(doc);
+    }
+    return [...this.documents];
   }
 
   private observeDocuments(): void {
@@ -230,6 +271,12 @@ export default class StsIndentationPlugin extends Plugin {
     this.registerEditorExtension(headingOutlineEditorExtension);
     this.registerEvent(this.app.workspace.on("window-open", (_win, win) => {
       this.documents.add(win.document);
+      this.applySettingClasses();
+      this.scheduleReadingViewUpdate();
+      this.scheduleEditorWidgetUpdate();
+    }));
+
+    this.registerEvent(this.app.workspace.on("css-change", () => {
       this.applySettingClasses();
       this.scheduleReadingViewUpdate();
       this.scheduleEditorWidgetUpdate();
@@ -295,9 +342,11 @@ export default class StsIndentationPlugin extends Plugin {
         ENABLED_CLASS,
         GUIDE_CLASS,
         COLORED_GUIDE_CLASS,
-        FOLD_ARROW_CLASS
+        FOLD_ARROW_CLASS,
+        COMPACT_LIST_CLASS
       );
       doc.body.style.removeProperty(LINE_WIDTH_STYLE);
+      doc.body.style.removeProperty(INDENT_STYLE);
       doc.querySelectorAll<HTMLElement>(`[${DEPTH_ATTRIBUTE}]`).forEach(element => {
         this.clearOutlineAttributes(element);
       });
@@ -332,11 +381,31 @@ export default class StsIndentationPlugin extends Plugin {
         FOLD_ARROW_CLASS,
         this.settings.enableIndentation && this.settings.showFoldArrows
       );
+      doc.body.classList.toggle(COMPACT_LIST_CLASS, this.settings.compactLists);
+      this.applyIndentWidth(doc);
       doc.body.style.setProperty(
         LINE_WIDTH_STYLE,
         `${Math.min(2, Math.max(0.1, this.settings.guideLineWidth))}px`
       );
     });
+  }
+
+  private applyIndentWidth(doc: Document): void {
+    if (this.settings.indentSpaces === 0) {
+      doc.body.style.removeProperty(INDENT_STYLE);
+      return;
+    }
+
+    const win = doc.defaultView;
+    const context = doc.createElement("canvas").getContext("2d");
+    if (!win || !context) return;
+    const body = win.getComputedStyle(doc.body);
+    const note = doc.querySelector(".markdown-source-view .cm-content, .markdown-preview-sizer");
+    const font = note ? win.getComputedStyle(note) : body;
+    const size = body.getPropertyValue("--font-text-size").trim() || font.fontSize;
+    context.font = size + " " + font.fontFamily;
+    const width = context.measureText(" ").width * this.settings.indentSpaces;
+    if (width > 0) doc.body.style.setProperty(INDENT_STYLE, width + "px");
   }
 
   private scheduleReadingViewUpdate(): void {
@@ -363,6 +432,13 @@ export default class StsIndentationPlugin extends Plugin {
 
   private updateEditorWidgets(): void {
     this.getDocuments().forEach(doc => {
+      const headingGuides = Array.from(doc.querySelectorAll<HTMLElement>(
+        `.cm-line[${HEADING_ATTRIBUTE}] > .${HEADING_GUIDE_CLASS}`
+      ), guide => [guide, doc.defaultView?.getComputedStyle(guide.parentElement!).borderBlockEndWidth] as const);
+      for (const [guide, border] of headingGuides) {
+        if (border) guide.style.setProperty(BORDER_STYLE, border);
+      }
+
       doc
         .querySelectorAll<HTMLElement>(`.cm-line[${DEPTH_ATTRIBUTE}]`)
         .forEach(line => line.style.removeProperty(EXTEND_STYLE));
@@ -442,7 +518,6 @@ export default class StsIndentationPlugin extends Plugin {
   }
 
   private updateReadingViews(): void {
-    this.applySettingClasses();
     const rendererBlocks = this.getReadingRendererBlocks();
 
     this.getDocuments().forEach(doc => doc
@@ -479,17 +554,21 @@ export default class StsIndentationPlugin extends Plugin {
       const level = this.readingHeadingLevel(element);
 
       if (level !== null) {
-        while (
-          ancestors.length > 0 &&
-          ancestors[ancestors.length - 1].level >= level
-        ) {
+        while (ancestors.length > 0 && ancestors[ancestors.length - 1].level >= level) {
           ancestors.pop();
         }
+      }
 
-        this.setOutlineAttributes(element, ancestors);
+      this.setOutlineAttributes(element, ancestors);
+      if (level !== null) {
+        element.setAttribute(HEADING_ATTRIBUTE, "");
+        if (ancestors.length > 0 && !element.querySelector(":scope > ." + HEADING_GUIDE_CLASS)) {
+          const guide = element.ownerDocument.createElement("span");
+          guide.className = HEADING_GUIDE_CLASS;
+          guide.setAttribute("aria-hidden", "true");
+          element.prepend(guide);
+        }
         ancestors.push({ level });
-      } else {
-        this.setOutlineAttributes(element, ancestors);
       }
 
       element.toggleAttribute(SEPARATOR_ATTRIBUTE, this.isReadingSeparator(element));
@@ -499,59 +578,32 @@ export default class StsIndentationPlugin extends Plugin {
     this.applyMobileCollapsedSections(blocks);
 
     // Detached or collapsed blocks still contribute ancestry but have no usable geometry.
-    const visibleBlocks = blocks.filter(block => block.isConnected && block.getClientRects().length > 0);
-    const baseLeft = visibleBlocks[0]?.getBoundingClientRect().left;
-    if (baseLeft === undefined) {
-      return;
+    const visibleBlocks = blocks
+      .filter(block => block.isConnected && block.getClientRects().length > 0)
+      .map(block => ({
+        block,
+        rect: block.getBoundingClientRect(),
+        separator: block.hasAttribute(SEPARATOR_ATTRIBUTE),
+        border: block.hasAttribute(HEADING_ATTRIBUTE)
+          ? block.ownerDocument.defaultView?.getComputedStyle(block).borderBlockEndWidth
+          : undefined
+      }));
+    const baseLeft = visibleBlocks[0]?.rect.left;
+    if (baseLeft === undefined) return;
+
+    let previousBottom: number | undefined;
+    for (const { block, rect, separator, border } of visibleBlocks) {
+      const gap = previousBottom === undefined ? 0 : Math.max(0, rect.top - previousBottom);
+      block.style.setProperty(X_OFFSET_STYLE, (rect.left - baseLeft) + "px");
+      if (gap > 0) block.style.setProperty(EXTEND_BEFORE_STYLE, gap + "px");
+      else block.style.removeProperty(EXTEND_BEFORE_STYLE);
+      if (border) block.style.setProperty(BORDER_STYLE, border);
+      if (!separator) previousBottom = rect.bottom;
     }
-    visibleBlocks.forEach((element, index) => {
-      this.setReadingGuideOffset(element, baseLeft);
-      this.bridgeReadingBlockGap(visibleBlocks, index);
-    });
-  }
-
-  private bridgeReadingBlockGap(
-    blocks: HTMLElement[],
-    index: number
-  ): void {
-    const element = blocks[index];
-    element.style.removeProperty(EXTEND_BEFORE_STYLE);
-    element.style.removeProperty(EXTEND_STYLE);
-
-    const previous = this.previousReadingGuideBlock(blocks, index);
-    if (previous !== null) {
-      const gapBefore = Math.max(
-        0,
-        element.getBoundingClientRect().top - previous.getBoundingClientRect().bottom
-      );
-      if (gapBefore > 0) {
-        element.style.setProperty(EXTEND_BEFORE_STYLE, `${gapBefore}px`);
-      }
-    }
-
-  }
-
-  private previousReadingGuideBlock(
-    blocks: HTMLElement[],
-    index: number
-  ): HTMLElement | null {
-    for (let previousIndex = index - 1; previousIndex >= 0; previousIndex -= 1) {
-      const previous = blocks[previousIndex];
-      if (!this.isReadingSeparator(previous)) {
-        return previous;
-      }
-    }
-
-    return null;
   }
 
   private isReadingSeparator(element: HTMLElement): boolean {
     return element.matches("hr, .el-hr") || element.querySelector(":scope > hr") !== null;
-  }
-
-  private setReadingGuideOffset(element: HTMLElement, baseLeft: number): void {
-    const offset = element.getBoundingClientRect().left - baseLeft;
-    element.style.setProperty(X_OFFSET_STYLE, `${offset}px`);
   }
 
   private updateMobileFoldArrow(
@@ -591,6 +643,7 @@ export default class StsIndentationPlugin extends Plugin {
         collapsed ? "折叠标题" : "展开标题"
       );
       this.applyMobileCollapsedSections(this.getReadingBlocks(container));
+      this.scheduleReadingViewUpdate();
     });
     element.prepend(arrow);
   }
@@ -716,6 +769,12 @@ export default class StsIndentationPlugin extends Plugin {
     element.removeAttribute(DEPTH_ATTRIBUTE);
     element.removeAttribute(WIDGET_ATTRIBUTE);
     element.removeAttribute(SEPARATOR_ATTRIBUTE);
+    element.removeAttribute(HEADING_ATTRIBUTE);
+    element.removeAttribute(BLANK_ATTRIBUTE);
+    element.style.removeProperty(BORDER_STYLE);
+    element.querySelector(":scope > ." + HEADING_GUIDE_CLASS)?.remove();
+    element.querySelector(":scope > .sts-mobile-fold-indicator")?.remove();
+    element.classList.remove("sts-mobile-section-hidden");
     element.removeAttribute(MOBILE_HEADING_ATTRIBUTE);
     element.removeAttribute(MOBILE_COLLAPSED_ATTRIBUTE);
     element.style.removeProperty(DEPTH_STYLE);
@@ -747,6 +806,22 @@ class StsIndentationSettingTab extends PluginSettingTab {
             await this.plugin.updateSettings({ enableIndentation: value });
           });
       });
+
+    new Setting(containerEl)
+      .setName("收起列表前的空行")
+      .setDesc("在实时预览和源码模式中收起列表紧邻的空行。光标移入时可正常编辑。")
+      .addToggle(toggle => toggle
+        .setValue(this.plugin.settings.compactLists)
+        .onChange(async value => this.plugin.updateSettings({ compactLists: value })));
+
+    new Setting(containerEl)
+      .setName("每级缩进宽度（空格数）")
+      .setDesc("以正文的空格宽度为单位。0 使用默认宽度。")
+      .addSlider(slider => slider
+        .setLimits(0, 24, 1)
+        .setDynamicTooltip()
+        .setValue(this.plugin.settings.indentSpaces)
+        .onChange(async value => this.plugin.updateSettings({ indentSpaces: value })));
 
     new Setting(containerEl)
       .setName("显示层级线")
