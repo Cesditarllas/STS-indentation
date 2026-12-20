@@ -27,6 +27,9 @@ const COMPACT_LIST_CLASS = "sts-indentation-compact-lists";
 const BLANK_ATTRIBUTE = "data-sts-outline-blank";
 const HEADING_GUIDE_CLASS = "sts-heading-guide";
 const HEADING_ATTRIBUTE = "data-sts-outline-heading";
+const FOLD_COLOR_STYLE = "--sts-fold-color";
+const FOLD_TOP_STYLE = "--sts-fold-top";
+const FOLD_LINE_HEIGHT_STYLE = "--sts-fold-line-height";
 const BORDER_STYLE = "--sts-outline-end-border";
 const INDENT_STYLE = "--sts-outline-indent";
 const MAX_GUIDES = 6;
@@ -198,11 +201,14 @@ function buildEditorDecorations(view: EditorView): DecorationSet {
     const blank = level === null && !frontmatter && fenceMarker === null &&
       lineNumber > 1 && trimmed === "";
     const key = ancestors.map(ancestor => ancestor.level).join("") +
-      (level !== null ? "h" : blank ? "b" : "");
+      (level !== null ? "h" + level : blank ? "b" : "");
     let decoration = lineDecorations.get(key);
     if (!decoration) {
       const attributes = outlineAttributes(ancestors);
-      if (level !== null) attributes[HEADING_ATTRIBUTE] = "";
+      if (level !== null) {
+        attributes[HEADING_ATTRIBUTE] = String(level);
+        attributes.style += ";" + FOLD_COLOR_STYLE + ":" + headingColor(level);
+      }
       if (blank) attributes[BLANK_ATTRIBUTE] = "";
       decoration = Decoration.line({ attributes });
       lineDecorations.set(key, decoration);
@@ -432,11 +438,20 @@ export default class StsIndentationPlugin extends Plugin {
 
   private updateEditorWidgets(): void {
     this.getDocuments().forEach(doc => {
-      const headingGuides = Array.from(doc.querySelectorAll<HTMLElement>(
-        `.cm-line[${HEADING_ATTRIBUTE}] > .${HEADING_GUIDE_CLASS}`
-      ), guide => [guide, doc.defaultView?.getComputedStyle(guide.parentElement!).borderBlockEndWidth] as const);
-      for (const [guide, border] of headingGuides) {
-        if (border) guide.style.setProperty(BORDER_STYLE, border);
+      const headingMetrics = Array.from(doc.querySelectorAll<HTMLElement>(
+        `.cm-line[${HEADING_ATTRIBUTE}]`
+      ), line => ({
+        guide: line.querySelector<HTMLElement>(":scope > ." + HEADING_GUIDE_CLASS),
+        arrow: line.querySelector<HTMLElement>(".cm-fold-indicator"),
+        style: doc.defaultView?.getComputedStyle(line)
+      })).map(({ guide, arrow, style }) => ({
+        guide, arrow,
+        border: style?.borderBlockEndWidth,
+        padding: style?.paddingBlockStart
+      }));
+      for (const { guide, arrow, border, padding } of headingMetrics) {
+        if (border) guide?.style.setProperty(BORDER_STYLE, border);
+        if (padding) arrow?.style.setProperty(FOLD_TOP_STYLE, padding);
       }
 
       doc
@@ -550,8 +565,10 @@ export default class StsIndentationPlugin extends Plugin {
 
   private updateReadingBlocks(blocks: HTMLElement[], container: HTMLElement): void {
     const ancestors: HeadingAncestor[] = [];
+    const headings = new Map<HTMLElement, HTMLElement>();
     blocks.forEach(element => {
-      const level = this.readingHeadingLevel(element);
+      const heading = this.readingHeading(element);
+      const level = heading === null ? null : Number.parseInt(heading.tagName[1], 10);
 
       if (level !== null) {
         while (ancestors.length > 0 && ancestors[ancestors.length - 1].level >= level) {
@@ -561,7 +578,8 @@ export default class StsIndentationPlugin extends Plugin {
 
       this.setOutlineAttributes(element, ancestors);
       if (level !== null) {
-        element.setAttribute(HEADING_ATTRIBUTE, "");
+        element.setAttribute(HEADING_ATTRIBUTE, String(level));
+        element.style.setProperty(FOLD_COLOR_STYLE, headingColor(level));
         if (ancestors.length > 0 && !element.querySelector(":scope > ." + HEADING_GUIDE_CLASS)) {
           const guide = element.ownerDocument.createElement("span");
           guide.className = HEADING_GUIDE_CLASS;
@@ -573,6 +591,7 @@ export default class StsIndentationPlugin extends Plugin {
 
       element.toggleAttribute(SEPARATOR_ATTRIBUTE, this.isReadingSeparator(element));
       this.updateMobileFoldArrow(container, element, level);
+      if (heading) headings.set(element, heading);
     });
 
     this.applyMobileCollapsedSections(blocks);
@@ -580,24 +599,41 @@ export default class StsIndentationPlugin extends Plugin {
     // Detached or collapsed blocks still contribute ancestry but have no usable geometry.
     const visibleBlocks = blocks
       .filter(block => block.isConnected && block.getClientRects().length > 0)
-      .map(block => ({
-        block,
-        rect: block.getBoundingClientRect(),
-        separator: block.hasAttribute(SEPARATOR_ATTRIBUTE),
-        border: block.hasAttribute(HEADING_ATTRIBUTE)
-          ? block.ownerDocument.defaultView?.getComputedStyle(block).borderBlockEndWidth
-          : undefined
-      }));
+      .map(block => {
+        const rect = block.getBoundingClientRect();
+        const win = block.ownerDocument?.defaultView;
+        const heading = headings.get(block);
+        const nativeArrow = heading?.querySelector<HTMLElement>(".heading-collapse-indicator");
+        const mobileArrow = block.querySelector<HTMLElement>(":scope > .sts-mobile-fold-indicator");
+        const headingStyle = heading && win?.getComputedStyle(heading);
+        const padding = Number.parseFloat(headingStyle?.paddingBlockStart ?? "") || 0;
+        const foldTop = mobileArrow && heading
+          ? heading.getBoundingClientRect().top - rect.top + padding
+          : padding;
+        return {
+          block, rect, foldTop,
+          arrow: nativeArrow ?? mobileArrow,
+          lineHeight: headingStyle?.lineHeight,
+          separator: block.hasAttribute(SEPARATOR_ATTRIBUTE),
+          border: heading ? win?.getComputedStyle(block).borderBlockEndWidth : undefined
+        };
+      });
     const baseLeft = visibleBlocks[0]?.rect.left;
     if (baseLeft === undefined) return;
 
     let previousBottom: number | undefined;
-    for (const { block, rect, separator, border } of visibleBlocks) {
+    for (const { block, rect, separator, border, arrow, foldTop, lineHeight } of visibleBlocks) {
       const gap = previousBottom === undefined ? 0 : Math.max(0, rect.top - previousBottom);
       block.style.setProperty(X_OFFSET_STYLE, (rect.left - baseLeft) + "px");
       if (gap > 0) block.style.setProperty(EXTEND_BEFORE_STYLE, gap + "px");
       else block.style.removeProperty(EXTEND_BEFORE_STYLE);
       if (border) block.style.setProperty(BORDER_STYLE, border);
+      if (arrow) {
+        arrow.style.setProperty(FOLD_TOP_STYLE, foldTop + "px");
+        if (lineHeight && lineHeight !== "normal") {
+          arrow.style.setProperty(FOLD_LINE_HEIGHT_STYLE, lineHeight);
+        }
+      }
       if (!separator) previousBottom = rect.bottom;
     }
   }
@@ -741,12 +777,10 @@ export default class StsIndentationPlugin extends Plugin {
       !element.classList.contains("markdown-preview-pusher");
   }
 
-  private readingHeadingLevel(element: HTMLElement): number | null {
-    const heading = element.matches("h1,h2,h3,h4,h5,h6")
+  private readingHeading(element: HTMLElement): HTMLElement | null {
+    return element.matches("h1,h2,h3,h4,h5,h6")
       ? element
       : element.querySelector<HTMLElement>(":scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6");
-    const match = heading?.tagName.match(/^H([1-6])$/);
-    return match ? Number.parseInt(match[1], 10) : null;
   }
 
   private setOutlineAttributes(
@@ -772,6 +806,10 @@ export default class StsIndentationPlugin extends Plugin {
     element.removeAttribute(HEADING_ATTRIBUTE);
     element.removeAttribute(BLANK_ATTRIBUTE);
     element.style.removeProperty(BORDER_STYLE);
+    element.style.removeProperty(FOLD_COLOR_STYLE);
+    const arrow = element.querySelector<HTMLElement>(".heading-collapse-indicator, .cm-fold-indicator");
+    arrow?.style.removeProperty(FOLD_TOP_STYLE);
+    arrow?.style.removeProperty(FOLD_LINE_HEIGHT_STYLE);
     element.querySelector(":scope > ." + HEADING_GUIDE_CLASS)?.remove();
     element.querySelector(":scope > .sts-mobile-fold-indicator")?.remove();
     element.classList.remove("sts-mobile-section-hidden");
@@ -846,8 +884,8 @@ class StsIndentationSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
-      .setName("层级线颜色跟随标题")
-      .setDesc("每条层级线使用对应父标题的主题颜色。关闭后统一使用主题的缩进线颜色。")
+      .setName("层级线和折叠箭头颜色跟随标题")
+      .setDesc("每条层级线和折叠箭头使用对应标题的主题颜色。关闭后统一使用主题的缩进线颜色。")
       .addToggle(toggle => {
         toggle
           .setValue(this.plugin.settings.colorGuidesByHeading)

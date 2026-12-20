@@ -43,6 +43,9 @@ var COMPACT_LIST_CLASS = "sts-indentation-compact-lists";
 var BLANK_ATTRIBUTE = "data-sts-outline-blank";
 var HEADING_GUIDE_CLASS = "sts-heading-guide";
 var HEADING_ATTRIBUTE = "data-sts-outline-heading";
+var FOLD_COLOR_STYLE = "--sts-fold-color";
+var FOLD_TOP_STYLE = "--sts-fold-top";
+var FOLD_LINE_HEIGHT_STYLE = "--sts-fold-line-height";
 var BORDER_STYLE = "--sts-outline-end-border";
 var INDENT_STYLE = "--sts-outline-indent";
 var MAX_GUIDES = 6;
@@ -135,11 +138,14 @@ function buildEditorDecorations(view) {
       }
     }
     const blank = level === null && !frontmatter && fenceMarker === null && lineNumber > 1 && trimmed === "";
-    const key = ancestors.map((ancestor) => ancestor.level).join("") + (level !== null ? "h" : blank ? "b" : "");
+    const key = ancestors.map((ancestor) => ancestor.level).join("") + (level !== null ? "h" + level : blank ? "b" : "");
     let decoration = lineDecorations.get(key);
     if (!decoration) {
       const attributes = outlineAttributes(ancestors);
-      if (level !== null) attributes[HEADING_ATTRIBUTE] = "";
+      if (level !== null) {
+        attributes[HEADING_ATTRIBUTE] = String(level);
+        attributes.style += ";" + FOLD_COLOR_STYLE + ":" + headingColor(level);
+      }
       if (blank) attributes[BLANK_ATTRIBUTE] = "";
       decoration = import_view.Decoration.line({ attributes });
       lineDecorations.set(key, decoration);
@@ -351,14 +357,24 @@ var StsIndentationPlugin = class extends import_obsidian.Plugin {
   }
   updateEditorWidgets() {
     this.getDocuments().forEach((doc) => {
-      const headingGuides = Array.from(doc.querySelectorAll(
-        `.cm-line[${HEADING_ATTRIBUTE}] > .${HEADING_GUIDE_CLASS}`
-      ), (guide) => {
+      const headingMetrics = Array.from(doc.querySelectorAll(
+        `.cm-line[${HEADING_ATTRIBUTE}]`
+      ), (line) => {
         var _a;
-        return [guide, (_a = doc.defaultView) == null ? void 0 : _a.getComputedStyle(guide.parentElement).borderBlockEndWidth];
-      });
-      for (const [guide, border] of headingGuides) {
-        if (border) guide.style.setProperty(BORDER_STYLE, border);
+        return {
+          guide: line.querySelector(":scope > ." + HEADING_GUIDE_CLASS),
+          arrow: line.querySelector(".cm-fold-indicator"),
+          style: (_a = doc.defaultView) == null ? void 0 : _a.getComputedStyle(line)
+        };
+      }).map(({ guide, arrow, style }) => ({
+        guide,
+        arrow,
+        border: style == null ? void 0 : style.borderBlockEndWidth,
+        padding: style == null ? void 0 : style.paddingBlockStart
+      }));
+      for (const { guide, arrow, border, padding } of headingMetrics) {
+        if (border) guide == null ? void 0 : guide.style.setProperty(BORDER_STYLE, border);
+        if (padding) arrow == null ? void 0 : arrow.style.setProperty(FOLD_TOP_STYLE, padding);
       }
       doc.querySelectorAll(`.cm-line[${DEPTH_ATTRIBUTE}]`).forEach((line) => line.style.removeProperty(EXTEND_STYLE));
       doc.querySelectorAll(".markdown-source-view.mod-cm6 .cm-content").forEach((container) => {
@@ -442,8 +458,10 @@ var StsIndentationPlugin = class extends import_obsidian.Plugin {
   updateReadingBlocks(blocks, container) {
     var _a;
     const ancestors = [];
+    const headings = /* @__PURE__ */ new Map();
     blocks.forEach((element) => {
-      const level = this.readingHeadingLevel(element);
+      const heading = this.readingHeading(element);
+      const level = heading === null ? null : Number.parseInt(heading.tagName[1], 10);
       if (level !== null) {
         while (ancestors.length > 0 && ancestors[ancestors.length - 1].level >= level) {
           ancestors.pop();
@@ -451,7 +469,8 @@ var StsIndentationPlugin = class extends import_obsidian.Plugin {
       }
       this.setOutlineAttributes(element, ancestors);
       if (level !== null) {
-        element.setAttribute(HEADING_ATTRIBUTE, "");
+        element.setAttribute(HEADING_ATTRIBUTE, String(level));
+        element.style.setProperty(FOLD_COLOR_STYLE, headingColor(level));
         if (ancestors.length > 0 && !element.querySelector(":scope > ." + HEADING_GUIDE_CLASS)) {
           const guide = element.ownerDocument.createElement("span");
           guide.className = HEADING_GUIDE_CLASS;
@@ -462,26 +481,44 @@ var StsIndentationPlugin = class extends import_obsidian.Plugin {
       }
       element.toggleAttribute(SEPARATOR_ATTRIBUTE, this.isReadingSeparator(element));
       this.updateMobileFoldArrow(container, element, level);
+      if (heading) headings.set(element, heading);
     });
     this.applyMobileCollapsedSections(blocks);
     const visibleBlocks = blocks.filter((block) => block.isConnected && block.getClientRects().length > 0).map((block) => {
-      var _a2;
+      var _a2, _b;
+      const rect = block.getBoundingClientRect();
+      const win = (_a2 = block.ownerDocument) == null ? void 0 : _a2.defaultView;
+      const heading = headings.get(block);
+      const nativeArrow = heading == null ? void 0 : heading.querySelector(".heading-collapse-indicator");
+      const mobileArrow = block.querySelector(":scope > .sts-mobile-fold-indicator");
+      const headingStyle = heading && (win == null ? void 0 : win.getComputedStyle(heading));
+      const padding = Number.parseFloat((_b = headingStyle == null ? void 0 : headingStyle.paddingBlockStart) != null ? _b : "") || 0;
+      const foldTop = mobileArrow && heading ? heading.getBoundingClientRect().top - rect.top + padding : padding;
       return {
         block,
-        rect: block.getBoundingClientRect(),
+        rect,
+        foldTop,
+        arrow: nativeArrow != null ? nativeArrow : mobileArrow,
+        lineHeight: headingStyle == null ? void 0 : headingStyle.lineHeight,
         separator: block.hasAttribute(SEPARATOR_ATTRIBUTE),
-        border: block.hasAttribute(HEADING_ATTRIBUTE) ? (_a2 = block.ownerDocument.defaultView) == null ? void 0 : _a2.getComputedStyle(block).borderBlockEndWidth : void 0
+        border: heading ? win == null ? void 0 : win.getComputedStyle(block).borderBlockEndWidth : void 0
       };
     });
     const baseLeft = (_a = visibleBlocks[0]) == null ? void 0 : _a.rect.left;
     if (baseLeft === void 0) return;
     let previousBottom;
-    for (const { block, rect, separator, border } of visibleBlocks) {
+    for (const { block, rect, separator, border, arrow, foldTop, lineHeight } of visibleBlocks) {
       const gap = previousBottom === void 0 ? 0 : Math.max(0, rect.top - previousBottom);
       block.style.setProperty(X_OFFSET_STYLE, rect.left - baseLeft + "px");
       if (gap > 0) block.style.setProperty(EXTEND_BEFORE_STYLE, gap + "px");
       else block.style.removeProperty(EXTEND_BEFORE_STYLE);
       if (border) block.style.setProperty(BORDER_STYLE, border);
+      if (arrow) {
+        arrow.style.setProperty(FOLD_TOP_STYLE, foldTop + "px");
+        if (lineHeight && lineHeight !== "normal") {
+          arrow.style.setProperty(FOLD_LINE_HEIGHT_STYLE, lineHeight);
+        }
+      }
       if (!separator) previousBottom = rect.bottom;
     }
   }
@@ -586,10 +623,8 @@ var StsIndentationPlugin = class extends import_obsidian.Plugin {
   isReadingBlock(element) {
     return isHtmlElement(element) && !element.classList.contains("mod-header") && !element.classList.contains("markdown-preview-pusher");
   }
-  readingHeadingLevel(element) {
-    const heading = element.matches("h1,h2,h3,h4,h5,h6") ? element : element.querySelector(":scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6");
-    const match = heading == null ? void 0 : heading.tagName.match(/^H([1-6])$/);
-    return match ? Number.parseInt(match[1], 10) : null;
+  readingHeading(element) {
+    return element.matches("h1,h2,h3,h4,h5,h6") ? element : element.querySelector(":scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6");
   }
   setOutlineAttributes(element, ancestors) {
     element.setAttribute(DEPTH_ATTRIBUTE, String(ancestors.length));
@@ -610,6 +645,10 @@ var StsIndentationPlugin = class extends import_obsidian.Plugin {
     element.removeAttribute(HEADING_ATTRIBUTE);
     element.removeAttribute(BLANK_ATTRIBUTE);
     element.style.removeProperty(BORDER_STYLE);
+    element.style.removeProperty(FOLD_COLOR_STYLE);
+    const arrow = element.querySelector(".heading-collapse-indicator, .cm-fold-indicator");
+    arrow == null ? void 0 : arrow.style.removeProperty(FOLD_TOP_STYLE);
+    arrow == null ? void 0 : arrow.style.removeProperty(FOLD_LINE_HEIGHT_STYLE);
     (_a = element.querySelector(":scope > ." + HEADING_GUIDE_CLASS)) == null ? void 0 : _a.remove();
     (_b = element.querySelector(":scope > .sts-mobile-fold-indicator")) == null ? void 0 : _b.remove();
     element.classList.remove("sts-mobile-section-hidden");
@@ -649,7 +688,7 @@ var StsIndentationSettingTab = class extends import_obsidian.PluginSettingTab {
         await this.plugin.updateSettings({ showFoldArrows: value });
       });
     });
-    new import_obsidian.Setting(containerEl).setName("\u5C42\u7EA7\u7EBF\u989C\u8272\u8DDF\u968F\u6807\u9898").setDesc("\u6BCF\u6761\u5C42\u7EA7\u7EBF\u4F7F\u7528\u5BF9\u5E94\u7236\u6807\u9898\u7684\u4E3B\u9898\u989C\u8272\u3002\u5173\u95ED\u540E\u7EDF\u4E00\u4F7F\u7528\u4E3B\u9898\u7684\u7F29\u8FDB\u7EBF\u989C\u8272\u3002").addToggle((toggle) => {
+    new import_obsidian.Setting(containerEl).setName("\u5C42\u7EA7\u7EBF\u548C\u6298\u53E0\u7BAD\u5934\u989C\u8272\u8DDF\u968F\u6807\u9898").setDesc("\u6BCF\u6761\u5C42\u7EA7\u7EBF\u548C\u6298\u53E0\u7BAD\u5934\u4F7F\u7528\u5BF9\u5E94\u6807\u9898\u7684\u4E3B\u9898\u989C\u8272\u3002\u5173\u95ED\u540E\u7EDF\u4E00\u4F7F\u7528\u4E3B\u9898\u7684\u7F29\u8FDB\u7EBF\u989C\u8272\u3002").addToggle((toggle) => {
       toggle.setValue(this.plugin.settings.colorGuidesByHeading).onChange(async (value) => {
         await this.plugin.updateSettings({ colorGuidesByHeading: value });
       });

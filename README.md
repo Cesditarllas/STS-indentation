@@ -7,7 +7,7 @@ An Obsidian plugin that:
 - supports lists, tasks, code blocks, images, quotes, tables, math, callouts, and embeds;
 - draws one guide per parent heading;
 - can color each guide from its corresponding parent heading;
-- can keep native fold arrows visible on their corresponding guide lines;
+- can align fixed-size fold arrows with their guide lines and match the heading colors;
 - provides a master indentation toggle plus guide, arrow, color, and width settings;
 - can hide the blank line immediately before a list in Live Preview and Source mode (on by default);
 - lets you set the indentation per level in spaces, with 0 using the default width;
