@@ -912,8 +912,8 @@ class StsIndentationSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
-      .setName("收起列表前的空行")
-      .setDesc("在实时预览和源码模式中收起列表紧邻的空行。光标移入时可正常编辑。")
+      .setName("收起列表和表格前的空行")
+      .setDesc("在实时预览和源码模式中，收起紧邻列表或表格的一个空行。光标移入时可正常编辑。")
       .addToggle(toggle => toggle
         .setValue(this.plugin.settings.compactLists)
         .onChange(async value => this.plugin.updateSettings({ compactLists: value })));

@@ -9,7 +9,7 @@ An Obsidian plugin that:
 - can color each guide from its corresponding parent heading;
 - can align fixed-size fold arrows with their guide lines and match the heading colors;
 - provides a master indentation toggle plus guide, arrow, color, and width settings;
-- can hide the blank line immediately before a list in Live Preview and Source mode (on by default);
+- can hide the blank line immediately before a list or table in Live Preview and Source mode (on by default);
 - lets you set the indentation per level in spaces, with 0 using the default width;
 - supports Live Preview, Source mode, and Reading view.
 - supports desktop and mobile Obsidian, including Android touch targets.

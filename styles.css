@@ -382,7 +382,7 @@ body.is-mobile.sts-indentation-enabled
 body.sts-indentation-compact-lists
   .markdown-source-view.mod-cm6
   .cm-line[data-sts-outline-blank]:not(.cm-active, .HyperMD-codeblock, .HyperMD-frontmatter, .HyperMD-list-line):has(
-    + .HyperMD-list-line:not(.HyperMD-list-line-nobullet)
+    + :is(.HyperMD-list-line:not(.HyperMD-list-line-nobullet), .cm-table-widget, .HyperMD-table-row-0)
   ) {
   block-size: 0;
   min-block-size: 0;
