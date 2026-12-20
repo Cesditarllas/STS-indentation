@@ -381,8 +381,9 @@ body.is-mobile.sts-indentation-enabled
 /* Keep the CodeMirror line and its Markdown content available to the editor. */
 body.sts-indentation-compact-lists
   .markdown-source-view.mod-cm6
-  .cm-line[data-sts-outline-blank]:not(.cm-active, .HyperMD-codeblock, .HyperMD-frontmatter, .HyperMD-list-line):has(
-    + :is(.HyperMD-list-line:not(.HyperMD-list-line-nobullet), .cm-table-widget, .HyperMD-table-row-0)
+  .cm-line[data-sts-outline-blank]:not(.HyperMD-codeblock, .HyperMD-frontmatter, .HyperMD-list-line):is(
+    :has(+ :is(.cm-table-widget, .HyperMD-table-row-0)),
+    :not(.cm-active):has(+ .HyperMD-list-line:not(.HyperMD-list-line-nobullet))
   ) {
   block-size: 0;
   min-block-size: 0;
