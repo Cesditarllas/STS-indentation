@@ -8,11 +8,14 @@
 body.sts-indentation-enabled
   .markdown-source-view.mod-cm6
   :is(.cm-line, .cm-embed-block, .image-embed)[data-sts-outline-depth] {
+  --sts-outline-offset: calc(
+    var(--sts-outline-depth, 0) * var(--sts-outline-indent, 16px)
+  );
   box-sizing: border-box;
   position: relative;
-  translate: calc(
-    var(--sts-outline-depth, 0) * var(--sts-outline-indent, 16px)
-  ) 0;
+  min-inline-size: 0;
+  max-inline-size: max(0px, calc(100% - var(--sts-outline-offset)));
+  translate: var(--sts-outline-offset) 0;
 }
 
 body.sts-indentation-enabled
@@ -318,12 +321,7 @@ body.is-mobile
 body.is-mobile.sts-indentation-enabled
   .markdown-source-view.mod-cm6
   :is(.cm-line, .cm-embed-block, .image-embed)[data-sts-outline-depth] {
-  --sts-mobile-offset: calc(
-    var(--sts-outline-depth, 0) * var(--sts-outline-indent, 16px)
-  );
-  inline-size: calc(100% - var(--sts-mobile-offset));
-  max-inline-size: calc(100% - var(--sts-mobile-offset));
-  min-inline-size: 0;
+  inline-size: max(0px, calc(100% - var(--sts-outline-offset)));
   overflow-wrap: anywhere;
 }
 
