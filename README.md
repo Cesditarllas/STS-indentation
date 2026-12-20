@@ -54,3 +54,7 @@ prefix, for example `1.2.4`. Each release contains:
 npm install
 npm run build
 ```
+
+## License
+
+This project is licensed under the [MIT Non-Commercial License (MIT-NC)](LICENSE). Personal and other non-commercial use, modification, and redistribution are permitted. Commercial use requires prior written permission from the copyright holder.

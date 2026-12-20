@@ -15,7 +15,7 @@
     "indentation"
   ],
   "author": "Cesditarllas",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "devDependencies": {
     "@codemirror/state": "6.5.0",
     "@codemirror/view": "6.38.6",
