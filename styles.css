@@ -176,6 +176,16 @@ body.sts-indentation-enabled
   z-index: 1;
 }
 
+/* Neon Alley can add a second, in-flow chevron before the heading text. */
+body.na-prompt-headings.sts-indentation-fold-arrows-enabled
+  .markdown-source-view.mod-cm6 .HyperMD-header[data-sts-outline-heading]::before,
+body.na-prompt-headings.sts-indentation-fold-arrows-enabled
+  .markdown-preview-view :is(h1, h2, h3, h4, h5, h6):is(
+    [data-sts-outline-heading], [data-sts-outline-heading] > *
+  )::before {
+  content: none;
+}
+
 /* The target is centered on the guide belonging to this heading. */
 body.sts-indentation-fold-arrows-enabled [data-sts-outline-heading] {
   --sts-arrow-size: 1.125rem;
