@@ -30,6 +30,7 @@ const HEADING_ATTRIBUTE = "data-sts-outline-heading";
 const FOLD_COLOR_STYLE = "--sts-fold-color";
 const FOLD_TOP_STYLE = "--sts-fold-top";
 const FOLD_LINE_HEIGHT_STYLE = "--sts-fold-line-height";
+const TABLE_WIDGET_SELECTOR = ".cm-table-widget";
 const BORDER_STYLE = "--sts-outline-end-border";
 const INDENT_STYLE = "--sts-outline-indent";
 const MAX_GUIDES = 6;
@@ -250,6 +251,10 @@ export default class StsIndentationPlugin extends Plugin {
   private editorObserver: MutationObserver | null = null;
   private editorFrame: number | null = null;
   private documents = new Set<Document>();
+  private tableLineObserver: MutationObserver | null = null;
+  private tableResizeObserver: ResizeObserver | null = null;
+  private tableLineExtensions = new Map<HTMLElement, string>();
+  private observedTables = new Set<HTMLElement>();
 
   private getDocuments(): Document[] {
     this.documents.add(document);
@@ -321,8 +326,29 @@ export default class StsIndentationPlugin extends Plugin {
     });
     this.register(() => this.readingObserver?.disconnect());
 
-    this.editorObserver = new MutationObserver(() => {
-      this.scheduleEditorWidgetUpdate();
+    this.tableLineObserver = new MutationObserver(records => {
+      for (const { target } of records) {
+        if (!isHtmlElement(target)) continue;
+        const expected = this.tableLineExtensions.get(target);
+        if (expected && target.style.getPropertyValue(EXTEND_STYLE) !== expected) {
+          target.style.setProperty(EXTEND_STYLE, expected);
+        }
+      }
+    });
+    this.tableResizeObserver = new ResizeObserver(() => this.updateEditorWidgets());
+    this.register(() => this.tableLineObserver?.disconnect());
+    this.register(() => this.tableResizeObserver?.disconnect());
+
+    this.editorObserver = new MutationObserver(records => {
+      const tableChanged = records.some(({ target, addedNodes, removedNodes }) =>
+        (isHtmlElement(target) && target.closest(TABLE_WIDGET_SELECTOR) !== null) ||
+        [...Array.from(addedNodes), ...Array.from(removedNodes)].some(node =>
+          isHtmlElement(node) && node.matches(TABLE_WIDGET_SELECTOR)
+        )
+      );
+
+      if (tableChanged) this.updateEditorWidgets();
+      else this.scheduleEditorWidgetUpdate();
     });
     this.editorObserver.observe(this.app.workspace.containerEl, {
       childList: true,
@@ -358,6 +384,8 @@ export default class StsIndentationPlugin extends Plugin {
       });
     });
     this.documents.clear();
+    this.tableLineExtensions.clear();
+    this.observedTables.clear();
   }
 
   async updateSettings(settings: Partial<StsIndentationSettings>): Promise<void> {
@@ -437,6 +465,9 @@ export default class StsIndentationPlugin extends Plugin {
   }
 
   private updateEditorWidgets(): void {
+    const extensions = new Map<HTMLElement, number>();
+    const tableLines = new Set<HTMLElement>();
+    const tables = new Set<HTMLElement>();
     this.getDocuments().forEach(doc => {
       const headingMetrics = Array.from(doc.querySelectorAll<HTMLElement>(
         `.cm-line[${HEADING_ATTRIBUTE}]`
@@ -453,10 +484,6 @@ export default class StsIndentationPlugin extends Plugin {
         if (border) guide?.style.setProperty(BORDER_STYLE, border);
         if (padding) arrow?.style.setProperty(FOLD_TOP_STYLE, padding);
       }
-
-      doc
-        .querySelectorAll<HTMLElement>(`.cm-line[${DEPTH_ATTRIBUTE}]`)
-        .forEach(line => line.style.removeProperty(EXTEND_STYLE));
 
       doc
         .querySelectorAll<HTMLElement>(".markdown-source-view.mod-cm6 .cm-content")
@@ -479,18 +506,57 @@ export default class StsIndentationPlugin extends Plugin {
               this.copyOutlineAttributes(line, block);
               block.setAttribute(WIDGET_ATTRIBUTE, "true");
 
+              if (block.matches(TABLE_WIDGET_SELECTOR)) {
+                tableLines.add(line);
+                tables.add(block);
+              }
+
               const lineRect = line.getBoundingClientRect();
               const blockRect = block.getBoundingClientRect();
               const extension = Math.max(0, blockRect.bottom - lineRect.bottom);
-              const currentExtension =
-                Number.parseFloat(line.style.getPropertyValue(EXTEND_STYLE)) || 0;
-              line.style.setProperty(
-                EXTEND_STYLE,
-                `${Math.max(currentExtension, extension)}px`
-              );
+              extensions.set(line, Math.max(extensions.get(line) ?? 0, extension));
             });
         });
+
+      doc.querySelectorAll<HTMLElement>(`.cm-line[${DEPTH_ATTRIBUTE}]`).forEach(line => {
+        const extension = extensions.get(line);
+        if (extension === undefined) {
+          line.style.removeProperty(EXTEND_STYLE);
+        } else {
+          const value = extension + "px";
+          if (line.style.getPropertyValue(EXTEND_STYLE) !== value) {
+            line.style.setProperty(EXTEND_STYLE, value);
+          }
+        }
+      });
     });
+
+    this.observeTableGuides(tables, tableLines, extensions);
+  }
+
+  private observeTableGuides(
+    tables: Set<HTMLElement>, lines: Set<HTMLElement>, extensions: Map<HTMLElement, number>
+  ): void {
+    for (const table of this.observedTables) {
+      if (!tables.has(table)) this.tableResizeObserver?.unobserve(table);
+    }
+    for (const table of tables) {
+      if (!this.observedTables.has(table)) this.tableResizeObserver?.observe(table);
+    }
+    this.observedTables = tables;
+
+    // CodeMirror can replace a line's inline styles while activating a table cell.
+    // Restore the guide in the mutation microtask, before the next paint.
+    if (lines.size !== this.tableLineExtensions.size ||
+        [...lines].some(line => !this.tableLineExtensions.has(line))) {
+      this.tableLineObserver?.disconnect();
+      for (const line of lines) {
+        this.tableLineObserver?.observe(line, { attributes: true, attributeFilter: ["style"] });
+      }
+    }
+    this.tableLineExtensions = new Map(
+      Array.from(lines, line => [line, (extensions.get(line) ?? 0) + "px"])
+    );
   }
 
   private findWidgetSourceLine(widget: HTMLElement): HTMLElement | null {
@@ -896,7 +962,7 @@ class StsIndentationSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("层级线粗细")
-      .setDesc("调整层级线宽度，范围为 0.1–2.0 px。")
+      .setDesc("调整层级线宽度和折叠箭头的笔画粗细，层级线范围为 0.1–2.0 px。")
       .addSlider(slider => {
         slider
           .setLimits(0.1, 2, 0.1)

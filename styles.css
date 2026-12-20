@@ -255,6 +255,7 @@ body.sts-indentation-fold-arrows-enabled
   height: var(--sts-arrow-icon-size);
   color: var(--sts-arrow-color) !important;
   stroke: currentColor !important;
+  stroke-width: calc(2 * var(--sts-outline-line-width, 1px)) !important;
 }
 
 body.sts-indentation-enabled:not(.sts-indentation-fold-arrows-enabled)

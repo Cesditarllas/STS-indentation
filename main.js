@@ -46,6 +46,7 @@ var HEADING_ATTRIBUTE = "data-sts-outline-heading";
 var FOLD_COLOR_STYLE = "--sts-fold-color";
 var FOLD_TOP_STYLE = "--sts-fold-top";
 var FOLD_LINE_HEIGHT_STYLE = "--sts-fold-line-height";
+var TABLE_WIDGET_SELECTOR = ".cm-table-widget";
 var BORDER_STYLE = "--sts-outline-end-border";
 var INDENT_STYLE = "--sts-outline-indent";
 var MAX_GUIDES = 6;
@@ -182,6 +183,10 @@ var StsIndentationPlugin = class extends import_obsidian.Plugin {
     this.editorObserver = null;
     this.editorFrame = null;
     this.documents = /* @__PURE__ */ new Set();
+    this.tableLineObserver = null;
+    this.tableResizeObserver = null;
+    this.tableLineExtensions = /* @__PURE__ */ new Map();
+    this.observedTables = /* @__PURE__ */ new Set();
   }
   getDocuments() {
     var _a;
@@ -249,8 +254,32 @@ var StsIndentationPlugin = class extends import_obsidian.Plugin {
       var _a;
       return (_a = this.readingObserver) == null ? void 0 : _a.disconnect();
     });
-    this.editorObserver = new MutationObserver(() => {
-      this.scheduleEditorWidgetUpdate();
+    this.tableLineObserver = new MutationObserver((records) => {
+      for (const { target } of records) {
+        if (!isHtmlElement(target)) continue;
+        const expected = this.tableLineExtensions.get(target);
+        if (expected && target.style.getPropertyValue(EXTEND_STYLE) !== expected) {
+          target.style.setProperty(EXTEND_STYLE, expected);
+        }
+      }
+    });
+    this.tableResizeObserver = new ResizeObserver(() => this.updateEditorWidgets());
+    this.register(() => {
+      var _a;
+      return (_a = this.tableLineObserver) == null ? void 0 : _a.disconnect();
+    });
+    this.register(() => {
+      var _a;
+      return (_a = this.tableResizeObserver) == null ? void 0 : _a.disconnect();
+    });
+    this.editorObserver = new MutationObserver((records) => {
+      const tableChanged = records.some(
+        ({ target, addedNodes, removedNodes }) => isHtmlElement(target) && target.closest(TABLE_WIDGET_SELECTOR) !== null || [...Array.from(addedNodes), ...Array.from(removedNodes)].some(
+          (node) => isHtmlElement(node) && node.matches(TABLE_WIDGET_SELECTOR)
+        )
+      );
+      if (tableChanged) this.updateEditorWidgets();
+      else this.scheduleEditorWidgetUpdate();
     });
     this.editorObserver.observe(this.app.workspace.containerEl, {
       childList: true,
@@ -286,6 +315,8 @@ var StsIndentationPlugin = class extends import_obsidian.Plugin {
       });
     });
     this.documents.clear();
+    this.tableLineExtensions.clear();
+    this.observedTables.clear();
   }
   async updateSettings(settings) {
     this.settings = Object.assign({}, this.settings, settings);
@@ -356,6 +387,9 @@ var StsIndentationPlugin = class extends import_obsidian.Plugin {
     });
   }
   updateEditorWidgets() {
+    const extensions = /* @__PURE__ */ new Map();
+    const tableLines = /* @__PURE__ */ new Set();
+    const tables = /* @__PURE__ */ new Set();
     this.getDocuments().forEach((doc) => {
       const headingMetrics = Array.from(doc.querySelectorAll(
         `.cm-line[${HEADING_ATTRIBUTE}]`
@@ -376,12 +410,11 @@ var StsIndentationPlugin = class extends import_obsidian.Plugin {
         if (border) guide == null ? void 0 : guide.style.setProperty(BORDER_STYLE, border);
         if (padding) arrow == null ? void 0 : arrow.style.setProperty(FOLD_TOP_STYLE, padding);
       }
-      doc.querySelectorAll(`.cm-line[${DEPTH_ATTRIBUTE}]`).forEach((line) => line.style.removeProperty(EXTEND_STYLE));
       doc.querySelectorAll(".markdown-source-view.mod-cm6 .cm-content").forEach((container) => {
         container.querySelectorAll(
           ".cm-embed-block, .image-embed, .internal-embed.image-embed"
         ).forEach((widget) => {
-          var _a;
+          var _a, _b;
           const block = (_a = widget.closest(".cm-embed-block")) != null ? _a : widget;
           if (block.matches(`.cm-line[${DEPTH_ATTRIBUTE}]`)) {
             return;
@@ -392,17 +425,51 @@ var StsIndentationPlugin = class extends import_obsidian.Plugin {
           }
           this.copyOutlineAttributes(line, block);
           block.setAttribute(WIDGET_ATTRIBUTE, "true");
+          if (block.matches(TABLE_WIDGET_SELECTOR)) {
+            tableLines.add(line);
+            tables.add(block);
+          }
           const lineRect = line.getBoundingClientRect();
           const blockRect = block.getBoundingClientRect();
           const extension = Math.max(0, blockRect.bottom - lineRect.bottom);
-          const currentExtension = Number.parseFloat(line.style.getPropertyValue(EXTEND_STYLE)) || 0;
-          line.style.setProperty(
-            EXTEND_STYLE,
-            `${Math.max(currentExtension, extension)}px`
-          );
+          extensions.set(line, Math.max((_b = extensions.get(line)) != null ? _b : 0, extension));
         });
       });
+      doc.querySelectorAll(`.cm-line[${DEPTH_ATTRIBUTE}]`).forEach((line) => {
+        const extension = extensions.get(line);
+        if (extension === void 0) {
+          line.style.removeProperty(EXTEND_STYLE);
+        } else {
+          const value = extension + "px";
+          if (line.style.getPropertyValue(EXTEND_STYLE) !== value) {
+            line.style.setProperty(EXTEND_STYLE, value);
+          }
+        }
+      });
     });
+    this.observeTableGuides(tables, tableLines, extensions);
+  }
+  observeTableGuides(tables, lines, extensions) {
+    var _a, _b, _c, _d;
+    for (const table of this.observedTables) {
+      if (!tables.has(table)) (_a = this.tableResizeObserver) == null ? void 0 : _a.unobserve(table);
+    }
+    for (const table of tables) {
+      if (!this.observedTables.has(table)) (_b = this.tableResizeObserver) == null ? void 0 : _b.observe(table);
+    }
+    this.observedTables = tables;
+    if (lines.size !== this.tableLineExtensions.size || [...lines].some((line) => !this.tableLineExtensions.has(line))) {
+      (_c = this.tableLineObserver) == null ? void 0 : _c.disconnect();
+      for (const line of lines) {
+        (_d = this.tableLineObserver) == null ? void 0 : _d.observe(line, { attributes: true, attributeFilter: ["style"] });
+      }
+    }
+    this.tableLineExtensions = new Map(
+      Array.from(lines, (line) => {
+        var _a2;
+        return [line, ((_a2 = extensions.get(line)) != null ? _a2 : 0) + "px"];
+      })
+    );
   }
   findWidgetSourceLine(widget) {
     const parentLine = widget.closest(`.cm-line[${DEPTH_ATTRIBUTE}]`);
@@ -693,7 +760,7 @@ var StsIndentationSettingTab = class extends import_obsidian.PluginSettingTab {
         await this.plugin.updateSettings({ colorGuidesByHeading: value });
       });
     });
-    new import_obsidian.Setting(containerEl).setName("\u5C42\u7EA7\u7EBF\u7C97\u7EC6").setDesc("\u8C03\u6574\u5C42\u7EA7\u7EBF\u5BBD\u5EA6\uFF0C\u8303\u56F4\u4E3A 0.1\u20132.0 px\u3002").addSlider((slider) => {
+    new import_obsidian.Setting(containerEl).setName("\u5C42\u7EA7\u7EBF\u7C97\u7EC6").setDesc("\u8C03\u6574\u5C42\u7EA7\u7EBF\u5BBD\u5EA6\u548C\u6298\u53E0\u7BAD\u5934\u7684\u7B14\u753B\u7C97\u7EC6\uFF0C\u5C42\u7EA7\u7EBF\u8303\u56F4\u4E3A 0.1\u20132.0 px\u3002").addSlider((slider) => {
       slider.setLimits(0.1, 2, 0.1).setValue(this.plugin.settings.guideLineWidth).onChange(async (value) => {
         await this.plugin.updateSettings({ guideLineWidth: value });
       });
